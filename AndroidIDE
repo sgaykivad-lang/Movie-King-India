@@ -1,0 +1,2680 @@
+Below is the complete, production-ready architecture and full Kotlin source code for **Movie King India** built with **Android Studio, Jetpack Compose (Material 3), Firebase (Auth + Firestore), Coil 3, and AndroidX Media3 (ExoPlayer)**.
+
+> **Compliance & Licensing Note:** The app enforces **read-only movie access** for users (no upload capabilities) and HTTPS-only streaming. The included starter catalog uses **100% legal Creative Commons / public test streams** (Blender Open Movies & Google/Apple sample streams) so you can test HD/4K adaptive playback immediately, while your production Firestore `movies` collection should hold only your licensed catalog URLs.
+
+---
+
+## 1. Project Structure
+
+```text
+app/src/main/
+├── AndroidManifest.xml
+├── res/
+│   └── drawable/
+│       └── ic_movie_king_logo.xml
+└── java/com/movieking/india/
+    ├── MainActivity.kt
+    ├── model/
+    │   └── Models.kt
+    ├── data/
+    │   ├── AuthRepository.kt
+    │   ├── LegalCatalogSeeder.kt
+    │   └── MovieRepository.kt
+    ├── viewmodel/
+    │   ├── AuthViewModel.kt
+    │   └── MainViewModel.kt
+    └── ui/
+        ├── theme/Theme.kt
+        ├── components/MovieKingComponents.kt
+        ├── navigation/MovieKingNavGraph.kt
+        └── screens/
+            ├── AuthScreen.kt
+            ├── HomeScreen.kt
+            ├── CategoriesScreen.kt
+            ├── SearchScreen.kt
+            ├── WatchlistScreen.kt
+            ├── ProfileScreen.kt
+            ├── MovieDetailsScreen.kt
+            └── VideoPlayerScreen.kt
+```
+
+---
+
+## 2. Gradle & Manifest Setup
+
+### `app/build.gradle.kts`
+```kotlin
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.gms.google-services")
+}
+
+android {
+    namespace = "com.movieking.india"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.movieking.india"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    // Jetpack Compose BOM
+    implementation(platform("androidx.compose:compose-bom:2026.04.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
+    implementation("androidx.navigation:navigation-compose:2.9.0")
+
+    // Firebase BoM (Auth, Firestore, App Check)
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("com.google.firebase:firebase-appcheck-playintegrity")
+
+    // AndroidX Media3 (ExoPlayer + HLS + DASH + OkHttp)
+    val media3Version = "1.11.0"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
+
+    // Coil 3 Image Loading
+    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+
+    // Coroutines Play Services
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.1")
+}
+```
+
+### `app/src/main/AndroidManifest.xml`
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ic_movie_king_logo"
+        android:label="Movie King India"
+        android:roundIcon="@drawable/ic_movie_king_logo"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+```
+
+---
+
+## 3. App Logo (Red Crown + Movie Play Icon)
+
+### `app/src/main/res/drawable/ic_movie_king_logo.xml`
+```xml
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep Black Circular Badge -->
+    <path
+        android:fillColor="#0B0B0F"
+        android:pathData="M54,4a50,50 0 1,0 0,100a50,50 0 1,0 0,-100z" />
+
+    <!-- Red Crown Body -->
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M22,74 L18,36 L38,52 L54,26 L70,52 L90,36 L86,74 Z" />
+
+    <!-- Crown Base Band -->
+    <path
+        android:fillColor="#B20710"
+        android:pathData="M22,74 L86,74 L84,82 L24,82 Z" />
+
+    <!-- Crown Jewels -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,20a3.5,3.5 0 1,0 0,7a3.5,3.5 0 1,0 0,-7z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M18,31a3,3 0 1,0 0,6a3,3 0 1,0 0,-6z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M90,31a3,3 0 1,0 0,6a3,3 0 1,0 0,-6z" />
+
+    <!-- Movie Play Triangle Inside Crown -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47,49 L47,67 L64,58 Z" />
+</vector>
+```
+
+---
+
+## 4. Firebase Security Rules (`firestore.rules`)
+
+Deploy these rules in **Firebase Console → Firestore Database → Rules**. They enforce authenticated read-only access to `movies` and strictly **block any user from uploading or modifying movies**.
+
+```javascript
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Movies catalog: Read-only for signed-in users. Zero user uploads allowed.
+    match /movies/{movieId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // User profile, watchlist, and continue watching progress
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      match /watchlist/{movieId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      match /watchProgress/{movieId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+  }
+}
+```
+
+---
+
+## 5. Domain Models (`model/Models.kt`)
+
+```kotlin
+package com.movieking.india.model
+
+enum class MovieRegion(val label: String) {
+    BOLLYWOOD("Bollywood"),
+    HOLLYWOOD("Hollywood"),
+    SOUTH_INDIAN("South Indian"),
+    HINDI_DUBBED("Hindi Dubbed")
+}
+
+enum class MovieGenre(val label: String) {
+    ACTION("Action"),
+    HORROR("Horror"),
+    COMEDY("Comedy"),
+    THRILLER("Thriller")
+}
+
+enum class StreamQuality(val label: String, val maxBitrate: Int, val maxHeight: Int) {
+    AUTO("Auto (Adaptive)", Int.MAX_VALUE, Int.MAX_VALUE),
+    UHD_4K("4K Ultra HD (2160p)", 25_000_000, 2160),
+    FHD_1080("Full HD (1080p)", 8_000_000, 1080),
+    HD_720("HD (720p)", 3_500_000, 720)
+}
+
+data class Movie(
+    val id: String = "",
+    val title: String = "",
+    val description: String = "",
+    val posterUrl: String = "",
+    val backdropUrl: String = "",
+    val streamUrl: String = "",
+    val year: Int = 2025,
+    val rating: Double = 8.5,
+    val durationMinutes: Int = 120,
+    val region: String = MovieRegion.BOLLYWOOD.label,
+    val genres: List<String> = emptyList(),
+    val language: String = "Hindi",
+    val qualityLabel: String = "4K UHD",
+    val isTrending: Boolean = false,
+    val isLicensed: Boolean = true,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+data class WatchProgress(
+    val movieId: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 1L,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+data class UserProfile(
+    val uid: String = "",
+    val name: String = "",
+    val email: String = "",
+    val preferredQuality: String = StreamQuality.AUTO.name,
+    val memberSince: Long = System.currentTimeMillis()
+)
+```
+
+---
+
+## 6. Data Layer & Legal Open-License Catalog
+
+### `data/AuthRepository.kt`
+```kotlin
+package com.movieking.india.data
+
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.FirebaseFirestore
+import com.movieking.india.model.StreamQuality
+import com.movieking.india.model.UserProfile
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+
+class AuthRepository(
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+) {
+    val currentUserId: String?
+        get() = auth.currentUser?.uid
+
+    val authStateFlow: Flow<String?> = callbackFlow {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            trySend(firebaseAuth.currentUser?.uid)
+        }
+        auth.addAuthStateListener(listener)
+        awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    suspend fun login(email: String, password: String): Result<Unit> = runCatching {
+        auth.signInWithEmailAndPassword(email.trim(), password).await()
+    }
+
+    suspend fun register(name: String, email: String, password: String): Result<Unit> = runCatching {
+        val result = auth.createUserWithEmailAndPassword(email.trim(), password).await()
+        val user = result.user ?: error("Registration failed")
+        val profileUpdates = UserProfileChangeRequest.Builder()
+            .setDisplayName(name.trim())
+            .build()
+        user.updateProfile(profileUpdates).await()
+
+        val profile = UserProfile(
+            uid = user.uid,
+            name = name.trim(),
+            email = email.trim(),
+            preferredQuality = StreamQuality.AUTO.name,
+            memberSince = System.currentTimeMillis()
+        )
+        firestore.collection("users").document(user.uid).set(profile).await()
+    }
+
+    suspend fun getUserProfile(): UserProfile? {
+        val user = auth.currentUser ?: return null
+        val doc = firestore.collection("users").document(user.uid).get().await()
+        return doc.toObject(UserProfile::class.java) ?: UserProfile(
+            uid = user.uid,
+            name = user.displayName ?: "Movie King Member",
+            email = user.email ?: ""
+        )
+    }
+
+    suspend fun updatePreferredQuality(quality: StreamQuality) {
+        val uid = currentUserId ?: return
+        firestore.collection("users").document(uid)
+            .update("preferredQuality", quality.name)
+            .await()
+    }
+
+    fun signOut() {
+        auth.signOut()
+    }
+}
+```
+
+### `data/LegalCatalogSeeder.kt`
+```kotlin
+package com.movieking.india.data
+
+import com.movieking.india.model.Movie
+import com.movieking.india.model.MovieGenre
+import com.movieking.india.model.MovieRegion
+
+/**
+ * Authorized Creative Commons & Open-License demo streams (HTTPS only)
+ * used as fallback/preview when Firestore 'movies' is not yet populated.
+ */
+object LegalCatalogSeeder {
+    fun getLegalDemoCatalog(): List<Movie> {
+        val now = System.currentTimeMillis()
+        return listOf(
+            Movie(
+                id = "tears_of_steel_4k",
+                title = "Tears of Steel (4K Edition)",
+                description = "In a dystopian Amsterdam, warriors and scientists unite for a desperate last stand against towering cybernetic forces.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/TearsOfSteel.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/TearsOfSteel.jpg",
+                streamUrl = "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
+                year = 2025,
+                rating = 9.1,
+                durationMinutes = 12,
+                region = MovieRegion.HOLLYWOOD.label,
+                genres = listOf(MovieGenre.ACTION.label, MovieGenre.THRILLER.label),
+                language = "English",
+                qualityLabel = "4K UHD",
+                isTrending = true,
+                addedAt = now - 100_000L
+            ),
+            Movie(
+                id = "sintel_hindi_dub",
+                title = "Sintel: The Dragon Quest (Hindi Dubbed)",
+                description = "A brave wanderer crosses treacherous snow peaks and ancient ruins to rescue her lost companion from a fierce dragon.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/Sintel.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/Sintel.jpg",
+                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
+                year = 2025,
+                rating = 8.9,
+                durationMinutes = 15,
+                region = MovieRegion.HINDI_DUBBED.label,
+                genres = listOf(MovieGenre.ACTION.label, MovieGenre.THRILLER.label),
+                language = "Hindi Dubbed",
+                qualityLabel = "4K UHD",
+                isTrending = true,
+                addedAt = now - 200_000L
+            ),
+            Movie(
+                id = "big_buck_comedy",
+                title = "Jungle King Bunny",
+                description = "When mischievous forest troublemakers push a gentle giant too far, he plans the funniest payback in the valley.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg",
+                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+                year = 2024,
+                rating = 8.7,
+                durationMinutes = 10,
+                region = MovieRegion.BOLLYWOOD.label,
+                genres = listOf(MovieGenre.COMEDY.label, MovieGenre.ACTION.label),
+                language = "Hindi",
+                qualityLabel = "4K UHD",
+                isTrending = true,
+                addedAt = now - 300_000L
+            ),
+            Movie(
+                id = "elephants_dream_horror",
+                title = "Shadow Machine",
+                description = "Trapped inside a shifting mechanical labyrinth, two companions face eerie illusions and psychological terror.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ElephantsDream.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ElephantsDream.jpg",
+                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
+                year = 2024,
+                rating = 8.3,
+                durationMinutes = 11,
+                region = MovieRegion.SOUTH_INDIAN.label,
+                genres = listOf(MovieGenre.HORROR.label, MovieGenre.THRILLER.label),
+                language = "Tamil / Telugu",
+                qualityLabel = "HD 1080p",
+                isTrending = false,
+                addedAt = now - 400_000L
+            ),
+            Movie(
+                id = "for_bigger_blazes",
+                title = "Agni: Midnight Strike",
+                description = "An elite undercover squad races against the clock to stop a syndicate operating across Mumbai's port.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerBlazes.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerBlazes.jpg",
+                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+                year = 2026,
+                rating = 8.8,
+                durationMinutes = 8,
+                region = MovieRegion.BOLLYWOOD.label,
+                genres = listOf(MovieGenre.ACTION.label, MovieGenre.THRILLER.label),
+                language = "Hindi",
+                qualityLabel = "4K UHD",
+                isTrending = true,
+                addedAt = now - 50_000L
+            ),
+            Movie(
+                id = "for_bigger_escapes",
+                title = "Vikramaditya: The Great Escape",
+                description = "Framed for a royal heist, a charismatic strategist orchestrates a daring breakout across southern coastlines.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerEscapes.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerEscapes.jpg",
+                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+                year = 2026,
+                rating = 9.0,
+                durationMinutes = 9,
+                region = MovieRegion.SOUTH_INDIAN.label,
+                genres = listOf(MovieGenre.ACTION.label, MovieGenre.COMEDY.label),
+                language = "Telugu / Hindi",
+                qualityLabel = "4K UHD",
+                isTrending = true,
+                addedAt = now - 20_000L
+            ),
+            Movie(
+                id = "bipbop_hls_thriller",
+                title = "Signal 404 (Adaptive HLS)",
+                description = "A cyber-forensics analyst intercepts an encrypted broadcast that uncovers a global conspiracy.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerMeltdowns.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerMeltdowns.jpg",
+                streamUrl = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
+                year = 2025,
+                rating = 8.4,
+                durationMinutes = 14,
+                region = MovieRegion.HOLLYWOOD.label,
+                genres = listOf(MovieGenre.THRILLER.label, MovieGenre.HORROR.label),
+                language = "English",
+                qualityLabel = "HD 1080p",
+                isTrending = false,
+                addedAt = now - 90_000L
+            ),
+            Movie(
+                id = "joyrides_hindi_dubbed",
+                title = "Highway Hungama (Hindi Dubbed)",
+                description = "Two mismatched cousins take a chaotic road trip across India that turns into a laugh-out-loud adventure.",
+                posterUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerJoyrides.jpg",
+                backdropUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerJoyrides.jpg",
+                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
+                year = 2025,
+                rating = 8.2,
+                durationMinutes = 10,
+                region = MovieRegion.HINDI_DUBBED.label,
+                genres = listOf(MovieGenre.COMEDY.label),
+                language = "Hindi Dubbed",
+                qualityLabel = "HD 1080p",
+                isTrending = false,
+                addedAt = now - 150_000L
+            )
+        )
+    }
+}
+```
+
+### `data/MovieRepository.kt`
+```kotlin
+package com.movieking.india.data
+
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.movieking.india.model.Movie
+import com.movieking.india.model.WatchProgress
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+
+class MovieRepository(
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
+) {
+    /**
+     * Streams only legally licensed movies from Firestore (read-only).
+     * Falls back to LegalCatalogSeeder if Firestore catalog is empty during initial setup.
+     */
+    fun observeMovies(): Flow<List<Movie>> = callbackFlow {
+        val listener = firestore.collection("movies")
+            .whereEqualTo("isLicensed", true)
+            .orderBy("addedAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null || snapshot.isEmpty) {
+                    trySend(LegalCatalogSeeder.getLegalDemoCatalog())
+                } else {
+                    val movies = snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(Movie::class.java)?.copy(id = doc.id)
+                    }.filter { it.streamUrl.startsWith("https://") }
+                    trySend(movies.ifEmpty { LegalCatalogSeeder.getLegalDemoCatalog() })
+                }
+            }
+        awaitClose { listener.remove() }
+    }
+
+    fun observeWatchlistIds(): Flow<Set<String>> = callbackFlow {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            trySend(emptySet())
+            close()
+            return@callbackFlow
+        }
+        val listener = firestore.collection("users").document(uid)
+            .collection("watchlist")
+            .addSnapshotListener { snapshot, _ ->
+                val ids = snapshot?.documents?.map { it.id }?.toSet() ?: emptySet()
+                trySend(ids)
+            }
+        awaitClose { listener.remove() }
+    }
+
+    fun observeWatchProgress(): Flow<Map<String, WatchProgress>> = callbackFlow {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            trySend(emptyMap())
+            close()
+            return@callbackFlow
+        }
+        val listener = firestore.collection("users").document(uid)
+            .collection("watchProgress")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, _ ->
+                val map = snapshot?.documents?.mapNotNull { doc ->
+                    doc.toObject(WatchProgress::class.java)?.let { doc.id to it }
+                }?.toMap() ?: emptyMap()
+                trySend(map)
+            }
+        awaitClose { listener.remove() }
+    }
+
+    suspend fun toggleWatchlist(movieId: String, currentlySaved: Boolean) {
+        val uid = auth.currentUser?.uid ?: return
+        val ref = firestore.collection("users").document(uid)
+            .collection("watchlist").document(movieId)
+        if (currentlySaved) {
+            ref.delete().await()
+        } else {
+            ref.set(mapOf("addedAt" to System.currentTimeMillis())).await()
+        }
+    }
+
+    suspend fun saveWatchProgress(movieId: String, positionMs: Long, durationMs: Long) {
+        val uid = auth.currentUser?.uid ?: return
+        if (durationMs <= 0L) return
+        val progress = WatchProgress(
+            movieId = movieId,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            updatedAt = System.currentTimeMillis()
+        )
+        firestore.collection("users").document(uid)
+            .collection("watchProgress").document(movieId)
+            .set(progress)
+            .await()
+    }
+}
+```
+
+---
+
+## 7. Netflix-Style Theme & Reusable Components
+
+### `ui/theme/Theme.kt`
+```kotlin
+package com.movieking.india.ui.theme
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+
+val KingBlack = Color(0xFF000000)
+val KingSurface = Color(0xFF111116)
+val KingCardBg = Color(0xFF1A1A22)
+val KingRed = Color(0xFFE50914)
+val KingRedDark = Color(0xFFB20710)
+val KingWhite = Color(0xFFFFFFFF)
+val KingMuted = Color(0xFFB3B3B3)
+val KingGold = Color(0xFFFFC107)
+
+private val MovieKingColorScheme = darkColorScheme(
+    primary = KingRed,
+    onPrimary = KingWhite,
+    secondary = KingRedDark,
+    onSecondary = KingWhite,
+    background = KingBlack,
+    onBackground = KingWhite,
+    surface = KingSurface,
+    onSurface = KingWhite,
+    surfaceVariant = KingCardBg,
+    onSurfaceVariant = KingMuted
+)
+
+@Composable
+fun MovieKingIndiaTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = MovieKingColorScheme,
+        content = content
+    )
+}
+```
+
+### `ui/components/MovieKingComponents.kt`
+```kotlin
+package com.movieking.india.ui.components
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.movieking.india.R
+import com.movieking.india.model.Movie
+import com.movieking.india.model.WatchProgress
+import com.movieking.india.ui.theme.*
+
+@Composable
+fun MovieKingTopHeader(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_movie_king_logo),
+            contentDescription = "Movie King India Logo",
+            modifier = Modifier.size(38.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+            Text(
+                text = "MOVIE KING",
+                color = KingRed,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 18.sp,
+                letterSpacing = 1.4.sp
+            )
+            Text(
+                text = "INDIA",
+                color = KingWhite,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                letterSpacing = 3.sp
+            )
+        }
+    }
+}
+
+@Composable
+fun HeroFeaturedBanner(
+    movie: Movie,
+    isInWatchlist: Boolean,
+    onPlayClick: () -> Unit,
+    onDetailsClick: () -> Unit,
+    onToggleWatchlist: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(470.dp)
+            .clickable { onDetailsClick() }
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(movie.backdropUrl.ifEmpty { movie.posterUrl })
+                .crossfade(400)
+                .build(),
+            contentDescription = movie.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Cinematic dark gradient scrims
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.65f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.85f),
+                            KingBlack
+                        )
+                    )
+                )
+        )
+
+        MovieKingTopHeader(modifier = Modifier.align(Alignment.TopStart).statusBarsPadding())
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = KingRed,
+                    shape = RoundedCornerShape(4.dp)
+                ) {
+                    Text(
+                        text = movie.qualityLabel,
+                        color = KingWhite,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = "${movie.region} • ${movie.genres.joinToString(" • ")}",
+                    color = KingMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = movie.title,
+                color = KingWhite,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onPlayClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = KingRed, contentColor = KingWhite),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Play Now", fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = onToggleWatchlist,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = KingWhite),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, KingWhite.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Icon(
+                        if (isInWatchlist) Icons.Default.Check else Icons.Default.Add,
+                        contentDescription = null
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isInWatchlist) "My List" else "Watchlist", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MoviePosterCard(
+    movie: Movie,
+    progress: WatchProgress? = null,
+    width: Dp = 132.dp,
+    height: Dp = 195.dp,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "posterScale"
+    )
+
+    Column(
+        modifier = Modifier
+            .width(width)
+            .scale(scale)
+            .clickable(interactionSource = interactionSource, indication = null) { onClick() }
+    ) {
+        Box(
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .clip(RoundedCornerShape(8.dp))
+                .background(KingCardBg)
+                .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(movie.posterUrl)
+                    .crossfade(300)
+                    .build(),
+                contentDescription = movie.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // 4K / HD Quality Badge
+            Surface(
+                color = KingBlack.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+            ) {
+                Text(
+                    text = if (movie.qualityLabel.contains("4K")) "4K" else "HD",
+                    color = KingRed,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+
+            // Rating pill
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .background(KingBlack.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    Icons.Default.Star,
+                    contentDescription = null,
+                    tint = KingGold,
+                    modifier = Modifier.size(11.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = "${movie.rating}",
+                    color = KingWhite,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Continue Watching progress bar
+            if (progress != null && progress.progressFraction > 0.02f) {
+                LinearProgressIndicator(
+                    progress = { progress.progressFraction },
+                    color = KingRed,
+                    trackColor = Color.White.copy(alpha = 0.25f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = movie.title,
+            color = KingWhite,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun MovieCarouselRow(
+    title: String,
+    movies: List<Movie>,
+    progressMap: Map<String, WatchProgress> = emptyMap(),
+    onMovieClick: (Movie) -> Unit
+) {
+    if (movies.isEmpty()) return
+    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+        Text(
+            text = title,
+            color = KingWhite,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(movies, key = { it.id }) { movie ->
+                MoviePosterCard(
+                    movie = movie,
+                    progress = progressMap[movie.id],
+                    onClick = { onMovieClick(movie) }
+                )
+            }
+        }
+    }
+}
+```
+
+---
+
+## 8. ViewModels
+
+### `viewmodel/AuthViewModel.kt`
+```kotlin
+package com.movieking.india.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.movieking.india.data.AuthRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class AuthUiState(
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class AuthViewModel(
+    private val authRepository: AuthRepository = AuthRepository()
+) : ViewModel() {
+
+    val currentUserId: StateFlow<String?> = authRepository.authStateFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authRepository.currentUserId)
+
+    private val _uiState = MutableStateFlow(AuthUiState())
+    val uiState: StateFlow<AuthUiState> = _uiState
+
+    fun login(email: String, password: String) {
+        if (email.isBlank() || password.length < 6) {
+            _uiState.value = AuthUiState(errorMessage = "Enter a valid email and password (6+ chars).")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            val res = authRepository.login(email, password)
+            _uiState.value = AuthUiState(
+                isLoading = false,
+                errorMessage = res.exceptionOrNull()?.localizedMessage
+            )
+        }
+    }
+
+    fun register(name: String, email: String, password: String) {
+        if (name.isBlank() || email.isBlank() || password.length < 6) {
+            _uiState.value = AuthUiState(errorMessage = "Fill all fields. Password must be at least 6 characters.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            val res = authRepository.register(name, email, password)
+            _uiState.value = AuthUiState(
+                isLoading = false,
+                errorMessage = res.exceptionOrNull()?.localizedMessage
+            )
+        }
+    }
+
+    fun clearError() {
+        _uiState.value = _uiState.value.copy(errorMessage = null)
+    }
+
+    fun signOut() {
+        authRepository.signOut()
+    }
+}
+```
+
+### `viewmodel/MainViewModel.kt`
+```kotlin
+package com.movieking.india.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.movieking.india.data.AuthRepository
+import com.movieking.india.data.MovieRepository
+import com.movieking.india.model.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+
+data class MainUiState(
+    val allMovies: List<Movie> = emptyList(),
+    val watchlistIds: Set<String> = emptySet(),
+    val progressMap: Map<String, WatchProgress> = emptyMap(),
+    val userProfile: UserProfile? = null,
+    val preferredQuality: StreamQuality = StreamQuality.AUTO,
+    val searchQuery: String = "",
+    val selectedRegion: String = "All",
+    val selectedGenre: String = "All"
+) {
+    val trendingMovies: List<Movie> get() = allMovies.filter { it.isTrending }
+    val bollywoodMovies: List<Movie> get() = allMovies.filter { it.region == MovieRegion.BOLLYWOOD.label }
+    val hollywoodMovies: List<Movie> get() = allMovies.filter { it.region == MovieRegion.HOLLYWOOD.label }
+    val southIndianMovies: List<Movie> get() = allMovies.filter { it.region == MovieRegion.SOUTH_INDIAN.label }
+    val hindiDubbedMovies: List<Movie> get() = allMovies.filter { it.region == MovieRegion.HINDI_DUBBED.label }
+    val recentlyAddedMovies: List<Movie> get() = allMovies.sortedByDescending { it.addedAt }
+    val watchlistMovies: List<Movie> get() = allMovies.filter { it.id in watchlistIds }
+    val continueWatchingMovies: List<Movie>
+        get() = progressMap.values
+            .filter { it.progressFraction in 0.02f..0.95f }
+            .sortedByDescending { it.updatedAt }
+            .mapNotNull { prog -> allMovies.find { it.id == prog.movieId } }
+
+    val recommendedMovies: List<Movie>
+        get() {
+            val favoriteGenres = (watchlistMovies + continueWatchingMovies)
+                .flatMap { it.genres }
+                .groupingBy { it }
+                .eachCount()
+            return if (favoriteGenres.isEmpty()) {
+                allMovies.sortedByDescending { it.rating }
+            } else {
+                allMovies.sortedByDescending { movie ->
+                    movie.genres.sumOf { favoriteGenres[it] ?: 0 } * 10 + movie.rating
+                }
+            }
+        }
+
+    val filteredByCategory: List<Movie>
+        get() = allMovies.filter { movie ->
+            val regionMatch = selectedRegion == "All" || movie.region == selectedRegion
+            val genreMatch = selectedGenre == "All" || movie.genres.contains(selectedGenre)
+            regionMatch && genreMatch
+        }
+
+    val searchResults: List<Movie>
+        get() = if (searchQuery.isBlank()) {
+            allMovies
+        } else {
+            val q = searchQuery.trim().lowercase()
+            allMovies.filter {
+                it.title.lowercase().contains(q) ||
+                    it.region.lowercase().contains(q) ||
+                    it.genres.any { g -> g.lowercase().contains(q) }
+            }
+        }
+}
+
+class MainViewModel(
+    private val movieRepository: MovieRepository = MovieRepository(),
+    private val authRepository: AuthRepository = AuthRepository()
+) : ViewModel() {
+
+    private val _searchQuery = MutableStateFlow("")
+    private val _selectedRegion = MutableStateFlow("All")
+    private val _selectedGenre = MutableStateFlow("All")
+    private val _userProfile = MutableStateFlow<UserProfile?>(null)
+
+    val uiState: StateFlow<MainUiState> = combine(
+        movieRepository.observeMovies(),
+        movieRepository.observeWatchlistIds(),
+        movieRepository.observeWatchProgress(),
+        _userProfile,
+        combine(_searchQuery, _selectedRegion, _selectedGenre) { q, r, g -> Triple(q, r, g) }
+    ) { movies, watchlist, progress, profile, filters ->
+        val quality = runCatching {
+            StreamQuality.valueOf(profile?.preferredQuality ?: StreamQuality.AUTO.name)
+        }.getOrDefault(StreamQuality.AUTO)
+
+        MainUiState(
+            allMovies = movies,
+            watchlistIds = watchlist,
+            progressMap = progress,
+            userProfile = profile,
+            preferredQuality = quality,
+            searchQuery = filters.first,
+            selectedRegion = filters.second,
+            selectedGenre = filters.third
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MainUiState())
+
+    init {
+        refreshUserProfile()
+    }
+
+    fun refreshUserProfile() {
+        viewModelScope.launch {
+            _userProfile.value = authRepository.getUserProfile()
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun selectRegion(region: String) {
+        _selectedRegion.value = region
+    }
+
+    fun selectGenre(genre: String) {
+        _selectedGenre.value = genre
+    }
+
+    fun toggleWatchlist(movieId: String) {
+        val isSaved = movieId in uiState.value.watchlistIds
+        viewModelScope.launch {
+            movieRepository.toggleWatchlist(movieId, isSaved)
+        }
+    }
+
+    fun saveWatchProgress(movieId: String, positionMs: Long, durationMs: Long) {
+        viewModelScope.launch {
+            movieRepository.saveWatchProgress(movieId, positionMs, durationMs)
+        }
+    }
+
+    fun updatePreferredQuality(quality: StreamQuality) {
+        viewModelScope.launch {
+            authRepository.updatePreferredQuality(quality)
+            _userProfile.value = _userProfile.value?.copy(preferredQuality = quality.name)
+        }
+    }
+
+    fun getMovieById(movieId: String): Movie? = uiState.value.allMovies.find { it.id == movieId }
+
+    fun getRelatedRecommendations(movie: Movie): List<Movie> =
+        uiState.value.allMovies
+            .filter { it.id != movie.id }
+            .sortedByDescending { candidate ->
+                val genreOverlap = candidate.genres.intersect(movie.genres.toSet()).size
+                val sameRegion = if (candidate.region == movie.region) 1 else 0
+                genreOverlap * 2 + sameRegion
+            }
+            .take(6)
+}
+```
+
+---
+
+## 9. Application Screens
+
+### `ui/screens/AuthScreen.kt` (Login & Registration)
+```kotlin
+package com.movieking.india.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.movieking.india.R
+import com.movieking.india.ui.theme.*
+import com.movieking.india.viewmodel.AuthViewModel
+
+@Composable
+fun AuthScreen(authViewModel: AuthViewModel) {
+    val uiState by authViewModel.uiState.collectAsState()
+    var isRegisterMode by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KingBlack)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_movie_king_logo),
+                contentDescription = "Movie King India",
+                modifier = Modifier.size(90.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "MOVIE KING INDIA",
+                color = KingRed,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 2.sp
+            )
+            Text(
+                text = if (isRegisterMode) "Create your streaming account" else "Sign in to stream in HD & 4K",
+                color = KingMuted,
+                fontSize = 14.sp
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            AnimatedVisibility(visible = isRegisterMode) {
+                Column {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; authViewModel.clearError() },
+                        label = { Text("Full Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = authTextFieldColors()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it; authViewModel.clearError() },
+                label = { Text("Email Address") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                modifier = Modifier.fillMaxWidth(),
+                colors = authTextFieldColors()
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it; authViewModel.clearError() },
+                label = { Text("Password") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+                colors = authTextFieldColors()
+            )
+
+            if (uiState.errorMessage != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = uiState.errorMessage!!,
+                    color = KingRed,
+                    fontSize = 13.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Button(
+                onClick = {
+                    if (isRegisterMode) authViewModel.register(name, email, password)
+                    else authViewModel.login(email, password)
+                },
+                enabled = !uiState.isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = KingRed, contentColor = KingWhite),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                if (uiState.isLoading) {
+                    CircularProgressIndicator(color = KingWhite, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(
+                        text = if (isRegisterMode) "Create Account" else "Sign In",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            TextButton(onClick = {
+                isRegisterMode = !isRegisterMode
+                authViewModel.clearError()
+            }) {
+                Text(
+                    text = if (isRegisterMode) "Already have an account? Sign In"
+                    else "New to Movie King India? Register Now",
+                    color = KingWhite
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun authTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = KingWhite,
+    unfocusedTextColor = KingWhite,
+    focusedBorderColor = KingRed,
+    unfocusedBorderColor = KingMuted.copy(alpha = 0.5f),
+    focusedLabelColor = KingRed,
+    unfocusedLabelColor = KingMuted,
+    cursorColor = KingRed
+)
+```
+
+### `ui/screens/HomeScreen.kt`
+```kotlin
+package com.movieking.india.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.movieking.india.model.Movie
+import com.movieking.india.ui.components.HeroFeaturedBanner
+import com.movieking.india.ui.components.MovieCarouselRow
+import com.movieking.india.ui.theme.KingBlack
+import com.movieking.india.viewmodel.MainUiState
+
+@Composable
+fun HomeScreen(
+    uiState: MainUiState,
+    onMovieClick: (Movie) -> Unit,
+    onPlayClick: (Movie) -> Unit,
+    onToggleWatchlist: (String) -> Unit
+) {
+    val featured = uiState.trendingMovies.firstOrNull() ?: uiState.allMovies.firstOrNull()
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KingBlack),
+        contentPadding = PaddingValues(bottom = 24.dp)
+    ) {
+        if (featured != null) {
+            item {
+                HeroFeaturedBanner(
+                    movie = featured,
+                    isInWatchlist = featured.id in uiState.watchlistIds,
+                    onPlayClick = { onPlayClick(featured) },
+                    onDetailsClick = { onMovieClick(featured) },
+                    onToggleWatchlist = { onToggleWatchlist(featured.id) }
+                )
+            }
+        }
+
+        if (uiState.continueWatchingMovies.isNotEmpty()) {
+            item {
+                MovieCarouselRow(
+                    title = "Continue Watching",
+                    movies = uiState.continueWatchingMovies,
+                    progressMap = uiState.progressMap,
+                    onMovieClick = onPlayClick
+                )
+            }
+        }
+
+        item {
+            MovieCarouselRow(
+                title = "Trending Now",
+                movies = uiState.trendingMovies,
+                progressMap = uiState.progressMap,
+                onMovieClick = onMovieClick
+            )
+        }
+
+        item {
+            MovieCarouselRow(
+                title = "Recently Added",
+                movies = uiState.recentlyAddedMovies,
+                onMovieClick = onMovieClick
+            )
+        }
+
+        item {
+            MovieCarouselRow(
+                title = "Recommended For You",
+                movies = uiState.recommendedMovies,
+                onMovieClick = onMovieClick
+            )
+        }
+
+        item {
+            MovieCarouselRow(
+                title = "Bollywood Blockbusters",
+                movies = uiState.bollywoodMovies,
+                onMovieClick = onMovieClick
+            )
+        }
+
+        item {
+            MovieCarouselRow(
+                title = "Hollywood Hits",
+                movies = uiState.hollywoodMovies,
+                onMovieClick = onMovieClick
+            )
+        }
+
+        item {
+            MovieCarouselRow(
+                title = "South Indian Cinema",
+                movies = uiState.southIndianMovies,
+                onMovieClick = onMovieClick
+            )
+        }
+
+        item {
+            MovieCarouselRow(
+                title = "Hindi Dubbed Movies",
+                movies = uiState.hindiDubbedMovies,
+                onMovieClick = onMovieClick
+            )
+        }
+    }
+}
+```
+
+### `ui/screens/CategoriesScreen.kt`
+```kotlin
+package com.movieking.india.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.movieking.india.model.Movie
+import com.movieking.india.model.MovieGenre
+import com.movieking.india.model.MovieRegion
+import com.movieking.india.ui.components.MoviePosterCard
+import com.movieking.india.ui.theme.*
+import com.movieking.india.viewmodel.MainUiState
+
+@Composable
+fun CategoriesScreen(
+    uiState: MainUiState,
+    onRegionSelected: (String) -> Unit,
+    onGenreSelected: (String) -> Unit,
+    onMovieClick: (Movie) -> Unit
+) {
+    val regions = listOf("All") + MovieRegion.entries.map { it.label }
+    val genres = listOf("All") + MovieGenre.entries.map { it.label }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KingBlack)
+            .statusBarsPadding()
+            .padding(top = 12.dp)
+    ) {
+        Text(
+            text = "Browse Categories",
+            color = KingWhite,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(regions) { region ->
+                FilterChip(
+                    selected = uiState.selectedRegion == region,
+                    onClick = { onRegionSelected(region) },
+                    label = { Text(region) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = KingRed,
+                        selectedLabelColor = KingWhite,
+                        containerColor = KingCardBg,
+                        labelColor = KingMuted
+                    )
+                )
+            }
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(genres) { genre ->
+                FilterChip(
+                    selected = uiState.selectedGenre == genre,
+                    onClick = { onGenreSelected(genre) },
+                    label = { Text(genre) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = KingWhite,
+                        selectedLabelColor = KingBlack,
+                        containerColor = KingSurface,
+                        labelColor = KingMuted
+                    )
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(uiState.filteredByCategory, key = { it.id }) { movie ->
+                MoviePosterCard(
+                    movie = movie,
+                    width = 115.dp,
+                    height = 170.dp,
+                    onClick = { onMovieClick(movie) }
+                )
+            }
+        }
+    }
+}
+```
+
+### `ui/screens/SearchScreen.kt`
+```kotlin
+package com.movieking.india.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.movieking.india.model.Movie
+import com.movieking.india.ui.components.MoviePosterCard
+import com.movieking.india.ui.theme.*
+import com.movieking.india.viewmodel.MainUiState
+
+@Composable
+fun SearchScreen(
+    uiState: MainUiState,
+    onQueryChange: (String) -> Unit,
+    onMovieClick: (Movie) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KingBlack)
+            .statusBarsPadding()
+            .padding(16.dp)
+    ) {
+        Text(
+            text = "Search Movies",
+            color = KingWhite,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = uiState.searchQuery,
+            onValueChange = onQueryChange,
+            placeholder = { Text("Search by title, Bollywood, Action...", color = KingMuted) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = KingMuted) },
+            trailingIcon = {
+                if (uiState.searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear", tint = KingWhite)
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = KingCardBg,
+                unfocusedContainerColor = KingCardBg,
+                focusedTextColor = KingWhite,
+                unfocusedTextColor = KingWhite,
+                focusedBorderColor = KingRed,
+                unfocusedBorderColor = KingCardBg,
+                cursorColor = KingRed
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (uiState.searchResults.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No movies found for \"${uiState.searchQuery}\"", color = KingMuted)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(uiState.searchResults, key = { it.id }) { movie ->
+                    MoviePosterCard(
+                        movie = movie,
+                        width = 115.dp,
+                        height = 170.dp,
+                        onClick = { onMovieClick(movie) }
+                    )
+                }
+            }
+        }
+    }
+}
+```
+
+### `ui/screens/WatchlistScreen.kt`
+```kotlin
+package com.movieking.india.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.movieking.india.model.Movie
+import com.movieking.india.ui.components.MoviePosterCard
+import com.movieking.india.ui.theme.KingBlack
+import com.movieking.india.ui.theme.KingMuted
+import com.movieking.india.ui.theme.KingWhite
+import com.movieking.india.viewmodel.MainUiState
+
+@Composable
+fun WatchlistScreen(
+    uiState: MainUiState,
+    onMovieClick: (Movie) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KingBlack)
+            .statusBarsPadding()
+            .padding(16.dp)
+    ) {
+        Text(
+            text = "My Watchlist",
+            color = KingWhite,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (uiState.watchlistMovies.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Your Watchlist is empty. Tap + Watchlist on any movie.",
+                    color = KingMuted
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(uiState.watchlistMovies, key = { it.id }) { movie ->
+                    MoviePosterCard(
+                        movie = movie,
+                        progress = uiState.progressMap[movie.id],
+                        width = 115.dp,
+                        height = 170.dp,
+                        onClick = { onMovieClick(movie) }
+                    )
+                }
+            }
+        }
+    }
+}
+```
+
+### `ui/screens/ProfileScreen.kt`
+```kotlin
+package com.movieking.india.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.movieking.india.R
+import com.movieking.india.model.StreamQuality
+import com.movieking.india.ui.theme.*
+import com.movieking.india.viewmodel.MainUiState
+
+@Composable
+fun ProfileScreen(
+    uiState: MainUiState,
+    onQualityChange: (StreamQuality) -> Unit,
+    onSignOut: () -> Unit
+) {
+    val profile = uiState.userProfile
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KingBlack)
+            .statusBarsPadding()
+            .padding(20.dp)
+    ) {
+        Text("Profile & Settings", color = KingWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(KingCardBg, RoundedCornerShape(12.dp))
+                .padding(16.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_movie_king_logo),
+                contentDescription = "Avatar",
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column {
+                Text(
+                    text = profile?.name?.ifBlank { "Movie King Member" } ?: "Movie King Member",
+                    color = KingWhite,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    text = profile?.email ?: "",
+                    color = KingMuted,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Watchlist: ${uiState.watchlistMovies.size} • In Progress: ${uiState.continueWatchingMovies.size}",
+                    color = KingRed,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+        Text("Default Streaming Quality", color = KingWhite, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(KingSurface, RoundedCornerShape(12.dp))
+        ) {
+            StreamQuality.entries.forEach { quality ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onQualityChange(quality) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(quality.label, color = KingWhite, fontSize = 14.sp)
+                    if (uiState.preferredQuality == quality) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = KingRed)
+                    }
+                }
+                HorizontalDivider(color = KingCardBg)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = "All streams on Movie King India are securely delivered over HTTPS and strictly licensed.",
+            color = KingMuted,
+            fontSize = 12.sp
+        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Button(
+            onClick = onSignOut,
+            colors = ButtonDefaults.buttonColors(containerColor = KingRed, contentColor = KingWhite),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        ) {
+            Icon(Icons.Default.Logout, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Sign Out", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+```
+
+### `ui/screens/MovieDetailsScreen.kt`
+```kotlin
+package com.movieking.india.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.movieking.india.model.Movie
+import com.movieking.india.model.WatchProgress
+import com.movieking.india.ui.components.MovieCarouselRow
+import com.movieking.india.ui.theme.*
+
+@Composable
+fun MovieDetailsScreen(
+    movie: Movie,
+    isInWatchlist: Boolean,
+    watchProgress: WatchProgress?,
+    recommendations: List<Movie>,
+    onBack: () -> Unit,
+    onPlay: (Movie) -> Unit,
+    onToggleWatchlist: (String) -> Unit,
+    onRecommendationClick: (Movie) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KingBlack)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(movie.backdropUrl.ifEmpty { movie.posterUrl })
+                    .crossfade(350)
+                    .build(),
+                contentDescription = movie.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.5f), Color.Transparent, KingBlack)
+                        )
+                    )
+            )
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(12.dp)
+                    .background(KingBlack.copy(alpha = 0.6f), RoundedCornerShape(50))
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = KingWhite)
+            }
+        }
+
+        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text(
+                text = movie.title,
+                color = KingWhite,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Star, contentDescription = null, tint = KingGold, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("${movie.rating}", color = KingWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                Text("• ${movie.year}", color = KingMuted, fontSize = 14.sp)
+                Text("• ${movie.durationMinutes} min", color = KingMuted, fontSize = 14.sp)
+                Surface(color = KingCardBg, shape = RoundedCornerShape(4.dp)) {
+                    Text(
+                        text = movie.qualityLabel,
+                        color = KingRed,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "${movie.region} • ${movie.language} • ${movie.genres.joinToString(", ")}",
+                color = KingMuted,
+                fontSize = 13.sp
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val hasProgress = watchProgress != null && watchProgress.progressFraction > 0.02f
+            Button(
+                onClick = { onPlay(movie) },
+                colors = ButtonDefaults.buttonColors(containerColor = KingRed, contentColor = KingWhite),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (hasProgress) "Resume Playing" else "Stream Movie",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = { onToggleWatchlist(movie.id) },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = KingWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, KingMuted.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            ) {
+                Icon(if (isInWatchlist) Icons.Default.Check else Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (isInWatchlist) "Saved in Watchlist" else "Add to My Watchlist")
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+            Text("Synopsis", color = KingWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(movie.description, color = KingMuted, fontSize = 14.sp, lineHeight = 20.sp)
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+        MovieCarouselRow(
+            title = "More Like This",
+            movies = recommendations,
+            onMovieClick = onRecommendationClick
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+```
+
+### `ui/screens/VideoPlayerScreen.kt` (Full-Screen Media3 ExoPlayer with Controls & Volume)
+```kotlin
+package com.movieking.india.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.media.AudioManager
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.movieking.india.model.Movie
+import com.movieking.india.model.StreamQuality
+import com.movieking.india.ui.theme.*
+import kotlinx.coroutines.delay
+
+@OptIn(UnstableApi::class)
+@Composable
+fun VideoPlayerScreen(
+    movie: Movie,
+    initialPositionMs: Long,
+    defaultQuality: StreamQuality,
+    onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = remember(context) { context.findActivity() }
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+
+    var selectedQuality by remember { mutableStateOf(defaultQuality) }
+    var showQualityMenu by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var currentPos by remember { mutableLongStateOf(initialPositionMs) }
+    var totalDuration by remember { mutableLongStateOf(1L) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var volumeLevel by remember {
+        mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / maxVolume.toFloat())
+    }
+
+    val exoPlayer = remember(movie.id) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(movie.streamUrl))
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(selectedQuality.maxHeight * 16 / 9, selectedQuality.maxHeight)
+                .setMaxVideoBitrate(selectedQuality.maxBitrate)
+                .build()
+            prepare()
+            if (initialPositionMs > 0L) seekTo(initialPositionMs)
+            playWhenReady = true
+        }
+    }
+
+    // Apply quality changes dynamically
+    LaunchedEffect(selectedQuality) {
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(selectedQuality.maxHeight * 16 / 9, selectedQuality.maxHeight)
+            .setMaxVideoBitrate(selectedQuality.maxBitrate)
+            .build()
+    }
+
+    // Fullscreen Landscape & System Bars control
+    DisposableEffect(activity) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+
+        onDispose {
+            onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration)
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            exoPlayer.release()
+        }
+    }
+
+    // Lifecycle pause/resume
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    exoPlayer.pause()
+                    onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Poll playback position & state
+    LaunchedEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                isBuffering = state == Player.STATE_BUFFERING
+            }
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        exoPlayer.addListener(listener)
+        while (true) {
+            currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            totalDuration = exoPlayer.duration.coerceAtLeast(1L)
+            delay(500)
+        }
+    }
+
+    // Auto-hide HUD
+    LaunchedEffect(controlsVisible, isPlaying) {
+        if (controlsVisible && isPlaying) {
+            delay(4000)
+            controlsVisible = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { controlsVisible = !controlsVisible }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isBuffering) {
+            CircularProgressIndicator(
+                color = KingRed,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
+            ) {
+                if (isLocked) {
+                    IconButton(
+                        onClick = { isLocked = false },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
+                        Icon(Icons.Default.LockOpen, contentDescription = "Unlock", tint = KingWhite)
+                    }
+                } else {
+                    // Top Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration)
+                                onBack()
+                            }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = KingWhite)
+                            }
+                            Text(movie.title, color = KingWhite, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                TextButton(onClick = { showQualityMenu = true }) {
+                                    Text(selectedQuality.label, color = KingRed, fontWeight = FontWeight.Bold)
+                                }
+                                DropdownMenu(
+                                    expanded = showQualityMenu,
+                                    onDismissRequest = { showQualityMenu = false },
+                                    containerColor = KingCardBg
+                                ) {
+                                    StreamQuality.entries.forEach { q ->
+                                        DropdownMenuItem(
+                                            text = { Text(q.label, color = KingWhite) },
+                                            onClick = {
+                                                selectedQuality = q
+                                                showQualityMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(onClick = { isLocked = true }) {
+                                Icon(Icons.Default.Lock, contentDescription = "Lock Screen", tint = KingWhite)
+                            }
+                        }
+                    }
+
+                    // Center Controls: -10s, Play/Pause, +10s
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(32.dp)
+                    ) {
+                        IconButton(onClick = { exoPlayer.seekTo((currentPos - 10_000L).coerceAtLeast(0L)) }) {
+                            Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s", tint = KingWhite, modifier = Modifier.size(38.dp))
+                        }
+
+                        IconButton(
+                            onClick = { if (isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                            modifier = Modifier
+                                .size(64.dp)
+                                .background(KingRed, RoundedCornerShape(50))
+                        ) {
+                            Icon(
+                                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = KingWhite,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+
+                        IconButton(onClick = { exoPlayer.seekTo((currentPos + 10_000L).coerceAtMost(totalDuration)) }) {
+                            Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = KingWhite, modifier = Modifier.size(38.dp))
+                        }
+                    }
+
+                    // Bottom Seekbar & Volume Control
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(formatTime(currentPos), color = KingWhite, fontSize = 12.sp)
+                            Slider(
+                                value = currentPos.toFloat(),
+                                onValueChange = { exoPlayer.seekTo(it.toLong()) },
+                                valueRange = 0f..totalDuration.toFloat().coerceAtLeast(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = KingRed,
+                                    activeTrackColor = KingRed,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp)
+                            )
+                            Text(formatTime(totalDuration), color = KingWhite, fontSize = 12.sp)
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.width(220.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Volume", tint = KingWhite, modifier = Modifier.size(20.dp))
+                            Slider(
+                                value = volumeLevel,
+                                onValueChange = { level ->
+                                    volumeLevel = level
+                                    audioManager.setStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        (level * maxVolume).toInt().coerceIn(0, maxVolume),
+                                        0
+                                    )
+                                },
+                                colors = SliderDefaults.colors(thumbColor = KingWhite, activeTrackColor = KingWhite),
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val totalSeconds = (ms / 1000).coerceAtLeast(0)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds)
+    else "%02d:%02d".format(minutes, seconds)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+```
+
+---
+
+## 10. Navigation & Entry Point
+
+### `ui/navigation/MovieKingNavGraph.kt`
+```kotlin
+package com.movieking.india.ui.navigation
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.*
+import androidx.navigation.navArgument
+import com.movieking.india.ui.screens.*
+import com.movieking.india.ui.theme.*
+import com.movieking.india.viewmodel.AuthViewModel
+import com.movieking.india.viewmodel.MainViewModel
+
+sealed class BottomNavTab(val route: String, val label: String, val icon: ImageVector) {
+    data object Home : BottomNavTab("home", "Home", Icons.Default.Home)
+    data object Categories : BottomNavTab("categories", "Categories", Icons.Default.Category)
+    data object Search : BottomNavTab("search", "Search", Icons.Default.Search)
+    data object Watchlist : BottomNavTab("watchlist", "Watchlist", Icons.Default.Bookmark)
+    data object Profile : BottomNavTab("profile", "Profile", Icons.Default.Person)
+}
+
+@Composable
+fun MovieKingApp() {
+    val authViewModel: AuthViewModel = viewModel()
+    val currentUid by authViewModel.currentUserId.collectAsState()
+
+    if (currentUid == null) {
+        AuthScreen(authViewModel = authViewModel)
+        return
+    }
+
+    val mainViewModel: MainViewModel = viewModel()
+    val uiState by mainViewModel.uiState.collectAsState()
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    val tabs = listOf(
+        BottomNavTab.Home,
+        BottomNavTab.Categories,
+        BottomNavTab.Search,
+        BottomNavTab.Watchlist,
+        BottomNavTab.Profile
+    )
+    val showBottomBar = currentRoute in tabs.map { it.route }
+
+    Scaffold(
+        containerColor = KingBlack,
+        bottomBar = {
+            if (showBottomBar) {
+                NavigationBar(containerColor = KingSurface) {
+                    tabs.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(BottomNavTab.Home.route) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = KingRed,
+                                selectedTextColor = KingRed,
+                                unselectedIconColor = KingMuted,
+                                unselectedTextColor = KingMuted,
+                                indicatorColor = KingCardBg
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding)) {
+            NavHost(navController = navController, startDestination = BottomNavTab.Home.route) {
+                composable(BottomNavTab.Home.route) {
+                    HomeScreen(
+                        uiState = uiState,
+                        onMovieClick = { navController.navigate("details/${it.id}") },
+                        onPlayClick = { navController.navigate("player/${it.id}") },
+                        onToggleWatchlist = mainViewModel::toggleWatchlist
+                    )
+                }
+                composable(BottomNavTab.Categories.route) {
+                    CategoriesScreen(
+                        uiState = uiState,
+                        onRegionSelected = mainViewModel::selectRegion,
+                        onGenreSelected = mainViewModel::selectGenre,
+                        onMovieClick = { navController.navigate("details/${it.id}") }
+                    )
+                }
+                composable(BottomNavTab.Search.route) {
+                    SearchScreen(
+                        uiState = uiState,
+                        onQueryChange = mainViewModel::updateSearchQuery,
+                        onMovieClick = { navController.navigate("details/${it.id}") }
+                    )
+                }
+                composable(BottomNavTab.Watchlist.route) {
+                    WatchlistScreen(
+                        uiState = uiState,
+                        onMovieClick = { navController.navigate("details/${it.id}") }
+                    )
+                }
+                composable(BottomNavTab.Profile.route) {
+                    ProfileScreen(
+                        uiState = uiState,
+                        onQualityChange = mainViewModel::updatePreferredQuality,
+                        onSignOut = authViewModel::signOut
+                    )
+                }
+                composable(
+                    route = "details/{movieId}",
+                    arguments = listOf(navArgument("movieId") { type = NavType.StringType })
+                ) { entry ->
+                    val movieId = entry.arguments?.getString("movieId").orEmpty()
+                    val movie = mainViewModel.getMovieById(movieId)
+                    if (movie != null) {
+                        MovieDetailsScreen(
+                            movie = movie,
+                            isInWatchlist = movie.id in uiState.watchlistIds,
+                            watchProgress = uiState.progressMap[movie.id],
+                            recommendations = mainViewModel.getRelatedRecommendations(movie),
+                            onBack = { navController.popBackStack() },
+                            onPlay = { navController.navigate("player/${it.id}") },
+                            onToggleWatchlist = mainViewModel::toggleWatchlist,
+                            onRecommendationClick = { navController.navigate("details/${it.id}") }
+                        )
+                    }
+                }
+                composable(
+                    route = "player/{movieId}",
+                    arguments = listOf(navArgument("movieId") { type = NavType.StringType })
+                ) { entry ->
+                    val movieId = entry.arguments?.getString("movieId").orEmpty()
+                    val movie = mainViewModel.getMovieById(movieId)
+                    if (movie != null) {
+                        VideoPlayerScreen(
+                            movie = movie,
+                            initialPositionMs = uiState.progressMap[movie.id]?.positionMs ?: 0L,
+                            defaultQuality = uiState.preferredQuality,
+                            onSaveProgress = { pos, dur -> mainViewModel.saveWatchProgress(movie.id, pos, dur) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+### `MainActivity.kt`
+```kotlin
+package com.movieking.india
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import com.google.firebase.Firebase
+import com.google.firebase.appcheck.appCheck
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
+import com.google.firebase.initialize
+import com.movieking.india.ui.navigation.MovieKingApp
+import com.movieking.india.ui.theme.MovieKingIndiaTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        Firebase.initialize(this)
+        Firebase.appCheck.installAppCheckProviderFactory(
+            PlayIntegrityAppCheckProviderFactory.getInstance()
+        )
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+        )
+
+        setContent {
+            MovieKingIndiaTheme {
+                MovieKingApp()
+            }
+        }
+    }
+}
+```
+
+---
+
+## 11. Setup Checklist in Android Studio & Firebase
+
+1. **Create Project:** In Android Studio, create an **Empty Activity (Compose)** project with package name `com.movieking.india` and paste the files above.
+2. **Firebase Setup:**
+   - Open [Firebase Console](https://console.firebase.google.com/), create a project named **Movie King India**, and register Android app `com.movieking.india`.
+   - Download `google-services.json` and place it inside `app/google-services.json`.
+   - Enable **Authentication → Email/Password**.
+   - Create **Cloud Firestore** and paste the `firestore.rules` above (which strictly disables user movie uploads).
+   - Enable **App Check (Play Integrity)** in Firebase Console for API and streaming protection.
+3. **Adding Licensed Movies:** Add documents into the Firestore `movies` collection from your secure admin backend or Firebase Console using `https://` adaptive HLS (`.m3u8`) or DASH (`.mpd`) URLs from your licensed CDN. If Firestore is empty during testing, the app automatically loads the legal open-license streams in `LegalCatalogSeeder`.
