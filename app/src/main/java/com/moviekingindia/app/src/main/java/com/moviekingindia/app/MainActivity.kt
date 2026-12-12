@@ -4,7 +4,6 @@ package com.moviekingindia.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,95 +23,94 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            var page by remember { mutableStateOf(0) }
-            var search by remember { mutableStateOf("") }
-            val movies = remember {
-                mutableStateListOf(
-                    Movie("Welcome to Movie King India", "Featured")
-                )
+            MovieApp()
+        }
+    }
+}
+
+@Composable
+fun MovieApp() {
+    var page by remember { mutableIntStateOf(0) }
+    var search by remember { mutableStateOf("") }
+
+    val movies = remember {
+        mutableStateListOf(
+            Movie("Movie King India", "Featured Movies")
+        )
+    }
+
+    val gold = Color(0xFFFFC928)
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(primary = gold)
+    ) {
+        Scaffold(
+            containerColor = Color(0xFF090909),
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = page == 0,
+                        onClick = { page = 0 },
+                        icon = { Icon(Icons.Default.Home, null) },
+                        label = { Text("Home") }
+                    )
+                    NavigationBarItem(
+                        selected = page == 1,
+                        onClick = { page = 1 },
+                        icon = { Icon(Icons.Default.Search, null) },
+                        label = { Text("Search") }
+                    )
+                }
             }
-
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFFFFC928),
-                    background = Color(0xFF090909),
-                    surface = Color(0xFF191919)
-                )
+        ) { padding ->
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(18.dp)
             ) {
-                Scaffold(
-                    containerColor = Color(0xFF090909),
-                    bottomBar = {
-                        NavigationBar {
-                            NavigationBarItem(
-                                selected = page == 0,
-                                onClick = { page = 0 },
-                                icon = { Icon(Icons.Default.Home, null) },
-                                label = { Text("Home") }
-                            )
-                            NavigationBarItem(
-                                selected = page == 1,
-                                onClick = { page = 1 },
-                                icon = { Icon(Icons.Default.Search, null) },
-                                label = { Text("Search") }
-                            )
-                        }
-                    }
-                ) { padding ->
-                    Column(
-                        Modifier.fillMaxSize().padding(padding).padding(18.dp)
-                    ) {
-                        Text(
-                            "MOVIE KING INDIA",
-                            color = Color(0xFFFFC928),
-                            fontSize = 25.sp
-                        )
-                        Spacer(Modifier.height(25.dp))
+                Text(
+                    "👑 MOVIE KING INDIA",
+                    color = gold,
+                    fontSize = 25.sp
+                )
 
-                        if (page == 0) {
-                            Text("Welcome to Cinema",
-                                color = Color.White, fontSize = 22.sp)
-                            Text("Your Movie Collection",
-                                color = Color(0xFFFFC928))
-                        } else {
-                            OutlinedTextField(
-                                value = search,
-                                onValueChange = { search = it },
-                                label = { Text("Search Movies") }
-                            )
-                        }
+                Spacer(Modifier.height(20.dp))
 
-                        Spacer(Modifier.height(20.dp))
+                if (page == 0) {
+                    Text(
+                        "Welcome to Cinema",
+                        color = Color.White,
+                        fontSize = 22.sp
+                    )
+                    Text(
+                        "Your Movie Collection",
+                        color = gold
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        label = { Text("Search Movies") }
+                    )
+                }
 
-                        LazyColumn {
-                            items(movies.filter {
-                                it.name.contains(search, true)
-                            }) { movie ->
-                                Card(
-                                    modifier = Modifier.fillMaxWidth()
-                                        .padding(bottom = 12.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = Color(0xFF252525)
-                                    )
-                                ) {
-                                    Row(
-                                        Modifier.padding(18.dp),
-                                        verticalAlignment =
-                                            Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Movie,
-                                            null,
-                                            tint = Color(0xFFFFC928)
-                                        )
-                                        Spacer(Modifier.width(12.dp))
-                                        Column {
-                                            Text(movie.name,
-                                                color = Color.White)
-                                            Text(movie.category,
-                                                color = Color(0xFFFFC928))
-                                        }
-                                    }
-                                }
+                Spacer(Modifier.height(20.dp))
+
+                LazyColumn {
+                    items(movies.filter {
+                        it.name.contains(search, ignoreCase = true)
+                    }) { movie ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Column(Modifier.padding(18.dp)) {
+                                Icon(
+                                    Icons.Default.Movie,
+                                    contentDescription = null,
+                                    tint = gold
+                                )
+                                Text(movie.name)
+                                Text(movie.category, color = gold)
                             }
                         }
                     }
